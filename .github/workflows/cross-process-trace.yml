@@ -25,6 +25,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+
       - name: Toolchains
         run: |
           set -e
@@ -34,11 +39,6 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           rustup --version
           go version
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: tools/fwprep/go.mod
-          cache-dependency-path: tools/fwprep/go.sum
 
       - name: Build guest and kernel components
         run: |
