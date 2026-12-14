@@ -136,7 +136,12 @@ final class Gpu {
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, drv));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
-                if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                if (flags.isEmpty()) {
+                    cmd.add("--trace-present");
+                    cmd.add("--trace-submits");
+                } else {
+                    cmd.addAll(flags);
+                }
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
                 // them, and the identity says what the guest was told to draw. A watch's stay the
                 // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).

@@ -213,6 +213,8 @@ constexpr uint32_t kRecordMagic = 0x56444749;
 bool g_verbose = false;
 bool g_trace = false;  // --trace: a line for each command buffer the GPU completed, with what it holds
 bool g_trace_draws = false;  // --trace-draws: --trace, with each render pass's fragment functions
+bool g_trace_present = false;  // --trace-present: each display present's wait and outcome
+bool g_trace_submits = false;  // --trace-submits: each lifecycle submit's type, size and object
 bool g_batch = true;  // --no-batch: the bundle's messages one a call, as before SubmitBatch
 bool g_frame_hint = true;  // --no-frame-hint: no performance hint session (frame_hint.hpp)
 
@@ -1780,6 +1782,9 @@ class Host {
           std::lock_guard<std::mutex> hold(lock_);
           c.submits_noted[type]++;
         }
+        if (g_trace_submits)
+          say("submit %s: type=%u size=%llu obj=%#llx", c.name.c_str(), type,
+              (unsigned long long)size, (unsigned long long)obj_id);
         std::vector<uint8_t> reply;
         uint64_t seqno = 0;
         if (type == RGFX_CMD_TEXTURE_FROM_IOSURFACE && size >= sizeof(RgfxTextureFromIOSurface)) {
@@ -3069,6 +3074,7 @@ class Host {
   // took from there to the window's picture to the frame hint (frame_hint.hpp).
   int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns) {
     *copied = 0;
+    const auto began = g_trace_present ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (!display_out_) return kIOReturnUnsupported;
     if (surface == 0 || !display_out_->showing()) {
       present_none(surface == 0 ? nullptr : "the app shows nothing");
@@ -3083,13 +3089,25 @@ class Host {
                            [&] { return pending->second != CopyState::kPending; });
     const CopyState state = pending->second;
     copies_.erase(pending);
-    if (state == CopyState::kRefused) return kIOReturnUnsupported;
+    if (state == CopyState::kRefused) {
+      if (g_trace_present) {
+        const auto ms = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - began).count() / 1e3;
+        say("present surface %u: refused after %.3f ms", surface, ms);
+      }
+      return kIOReturnUnsupported;
+    }
     const bool drawn = state == CopyState::kDrawn;
     if (drawn)
       *copied = 1;
     else if (++presents_not_drawn_ <= 10 || presents_not_drawn_ % 256 == 0)
       say("the display: no copy of surface %u's present after %d ms (%llu so far)", surface, kPresentDrawnMs,
           (unsigned long long)presents_not_drawn_.load());
+    if (g_trace_present) {
+      const auto ms = std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - began).count() / 1e3;
+      say("present surface %u: %s after %.3f ms", surface, drawn ? "drawn" : "timeout", ms);
+    }
     hold.unlock();
     if (drawn && since_ns && period_ns && g_frame_hint) {
       struct timespec ts;
@@ -3388,6 +3406,10 @@ int main(int argc, char** argv) {
       g_trace = g_verbose = true;
     } else if (!strcmp(argv[arg], "--trace-draws")) {
       g_trace_draws = g_trace = g_verbose = true;
+    } else if (!strcmp(argv[arg], "--trace-present")) {
+      g_trace_present = g_verbose = true;
+    } else if (!strcmp(argv[arg], "--trace-submits")) {
+      g_trace_submits = g_verbose = true;
     } else if (!strcmp(argv[arg], "--env") && arg + 1 < argc) {
       // NAME=VALUE, set before the library is loaded: its own switches, for a boot's own run.
       char* pair = strdup(argv[++arg]);
@@ -3411,13 +3433,15 @@ int main(int argc, char** argv) {
   }
   if (argc - arg != 1) {
     fprintf(stderr,
-            "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
+            "usage: gpu-host [-v] [--trace|--trace-draws|--trace-present|--trace-submits] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
             "                [--no-frame-hint] [--driver DIR] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
             "                   every surface is copied)\n"
             "  --trace          -v, and a line for each command buffer the GPU completed: when it ran, how\n"
             "                   long, its encoders, each render pass's first colour, load, store and draws\n"
+            "  --trace-present  -v, and each display present's drawn/refused/timeout result and wait time\n"
+            "  --trace-submits  -v, and each lifecycle submit's message type, size and object id\n"
             "  --trace-draws    --trace, and in each render pass the fragment function of every pipeline\n"
             "                   it sets, with the draws made with it, its scissors and its fragment\n"
             "                   textures; every texture with the low bits of its object\n"
