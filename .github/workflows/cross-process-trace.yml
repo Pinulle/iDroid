@@ -8,7 +8,7 @@ on:
       runner:
         description: "macOS runner label with Xcode and Android NDK 29"
         required: true
-        default: "macos-26"
+        default: "xcode-27"
         type: string
 
 permissions:
